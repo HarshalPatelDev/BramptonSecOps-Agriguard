@@ -1,6 +1,6 @@
 # AgriGuard
 
-A digital asset protection tool that helps small and mid-sized businesses see what digital assets they depend on, decide what to fix first, and confirm each fix is done. It turns an organization's existing asset inventory and business impact analysis into a ranked, plain-language action list that non-technical staff can follow.
+AgriGuard is a domain-agnostic cybersecurity risk and business-impact planning platform that helps small and mid-sized businesses understand the technologies, workflows, integrations, and vendors they depend on, prioritize setup gaps by business impact, and track fixes through completion. Its ranked, plain-language action list is designed for non-technical staff.
 
 AgriGuard is a planning aid. It is not a scanner, a live monitoring system, or a compliance certification.
 
@@ -18,9 +18,67 @@ AgriGuard is a planning aid. It is not a scanner, a live monitoring system, or a
 4. **Track:** each finding becomes a ticket with an owner, due date, to-do steps, and an activity timeline.
 5. **Verify:** when updated inventory answers show a gap is fixed, the finding closes automatically. If the gap returns, it reopens.
 
-## Run it
+## Generic SMB example
+
+The full-stack seed models **Northstar Digital Services**, an illustrative 50-person SMB using Microsoft 365, a customer portal and database, payment and accounting SaaS, employee laptops, CRM, cloud backups, and managed IT. Its declared connections capture application dependencies, data integrations, backups, and vendor support. A sample customer-service disruption includes estimated losses and recovery costs in USD. Adapt the same inventory and workflow model to retail, agencies, professional services, logistics, or light manufacturing. The browser-local prototype retains its FreshFields Foods example.
+
+## Run the existing prototype
 
 Run a local static web server from the repository directory (for example, `python -m http.server 8000`) and open `http://localhost:8000`. There is no build step or package dependency. The app is split across `index.html` (overview), `inventory.html`, `risks.html`, and `connections.html`; `app.js` and `styles.css` provide the shared behavior and design. Serve all pages from the same origin so browser-local data is shared consistently between them. The **Sign in** link opens `login.html`, which contains sign-in and signup UI only; it does not authenticate users or save form data. Do not enter real passwords. Inventory, tickets, and review dates are stored in the browser's local storage and are not sent to a server. Use **Reset demo** to restore sample records.
+
+### Optional: AI-personalized advice
+
+The required **What do you use it for, and why?** answer drives an **Advice for your business** section in each finding's help pop-up. Without a server it is built locally from keywords in that answer (alerts, remote vendor access, production lines, deliveries, records, staff sign-in) and the named owner. To have Claude rewrite the approved fix steps for the specific business, run the included Node server instead of the static server:
+
+```
+npm install
+ANTHROPIC_API_KEY=... npm start   # http://localhost:8000
+```
+
+`server/personalize.mjs` is an optional legacy prototype server. Its AI-personalized advice is separate from the new API; the new backend does not include an LLM or RAG service.
+
+## Run the full-stack application
+
+Requirements: Docker Compose, Python 3.11+, and Node.js 20+.
+
+1. Start PostgreSQL with pgvector from the repository root:
+
+   ```sh
+   docker compose up -d db
+   ```
+
+2. In a terminal, install and start the FastAPI backend:
+
+   ```powershell
+   cd backend
+   py -3.11 -m venv .venv
+   .\.venv\Scripts\Activate.ps1
+   python -m pip install -r requirements.txt
+   python -m app.seed
+   uvicorn app.main:app --reload
+   ```
+
+   The default database URL is `postgresql+psycopg://agriguard:agriguard@localhost:5432/agriguard`. Set `DATABASE_URL` to override it. The API is at `http://localhost:8000`; interactive API documentation is at `http://localhost:8000/docs`. Tables and the `vector` extension are initialized on startup. Re-running the seed script adds only missing sample records.
+
+3. In a second terminal, start the Next.js frontend:
+
+   ```powershell
+   cd frontend
+   npm install
+   npm run dev
+   ```
+
+   Open `http://localhost:3000`. Set `NEXT_PUBLIC_API_URL` if the backend is hosted somewhere other than `http://localhost:8000`. Configure backend `CORS_ORIGINS` as a comma-separated list (default: `http://localhost:3000,http://127.0.0.1:3000`) in the backend environment or `.env`.
+
+The dashboard offers Inventory, Risk findings, Topology map, and Operations views. API endpoints include `GET /api/organizations`, `GET/POST /api/assets`, `GET/POST /api/connections`, `GET /api/findings`, and `GET /api/operations/{summary,batches,issues}`. Findings are recomputed from declared asset and connection facts when an asset or connection is created and whenever findings are requested. Plain-language priority labels are returned; framework mappings remain in the database and are not part of the finding response. Operational impact is grouped by ISO currency code; monetary totals are returned as decimal strings and estimate direct loss minus recovered value plus extra costs.
+
+The sample Compose credentials and unauthenticated API are for local development only. Do not expose this service or enter real business data before implementing authentication, tenant authorization, production secrets, database migrations, and operational safeguards.
+
+Run the backend schema, rule-engine, seed, and API tests from `backend/` after installing requirements:
+
+```powershell
+python -m pytest
+```
 
 ## Accessibility
 
