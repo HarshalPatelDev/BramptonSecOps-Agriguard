@@ -1,14 +1,14 @@
 # AgriGuard Risk Planner
 
-A security self risk assessment platform that helps small and mid-sized businesses take a proactive approach to reducing risk across information technology (IT) and operational technology (OT). The demo data models a food supply chain that follows perishable ingredients through supplier pickup, receiving, cold storage, processing/packaging, and delivery to grocery customers. It links technology risks to product, process, and estimated financial impact. It is a planning aid, not a live operations system, scanner, food-safety authority, accounting system, or certification.
+A domain-agnostic cybersecurity risk and business-impact planning platform for small and mid-sized businesses. Inventory technologies, workflows, integrations, and vendors; connect setup gaps to business disruption and estimated financial impact. Flexible zones can describe cloud services, endpoints, networks, operations/OT, and vendor integrations. This is a planning aid, not a live scanner, control system, accounting system, or certification.
 
-## Example use case
+## Generic SMB example
 
-The demo data models **FreshFields Foods**, a fresh-cut salad processor in Brampton, Ontario (about 60 staff). It buys lettuce and berries from Ontario farms, washes and packs them, and delivers to grocery distribution centres within hours. Its operational technology (OT) includes a cold room temperature monitor, a wash & pack line controller that the equipment maker supports remotely, refrigerated truck trackers, and receiving scanners. A missed cold-room alert, a changed line setting, or a locked dispatch system turns directly into spoiled product, under-washed product, or missed grocery deliveries.
+The full-stack seed models **Northstar Digital Services**, an illustrative 50-person SMB using Microsoft 365, a customer portal and database, payment and accounting SaaS, employee laptops, CRM, cloud backups, and managed IT. Its declared connections capture application dependencies, data integrations, backups, and vendor support. A sample customer-service disruption includes estimated losses and recovery costs in USD. Adapt the same inventory and workflow model to retail, agencies, professional services, logistics, or light manufacturing. The original browser-local prototype remains unchanged and still has its FreshFields Foods example.
 
-## Run it
+## Run the existing prototype
 
-Run a local static web server from the repository directory (for example, `python -m http.server 8000`) and open `http://localhost:8000`. There is no build step or package dependency. The app is split across `index.html` (overview), `inventory.html`, `risks.html`, `connections.html`, and `operations.html`; `app.js` and `styles.css` provide the shared behavior and design. Serve all pages from the same origin so browser-local data is shared consistently between them. The **Sign in** link opens `login.html`, which contains sign-in and signup UI only; it does not authenticate users or save form data. Do not enter real passwords. Inventory, dispatches, and physical issues are stored in the browser's local storage and are not sent to a server. Use **Reset demo** to restore sample records.
+The original browser-local prototype remains at the repository root. Start a local static server there (for example, `python -m http.server 8000`) and open `http://localhost:8000`. The existing pages and their local-storage behavior are retained while the full-stack implementation is introduced in `backend/` and `frontend/`. The **Sign in** link in the prototype is UI only; it does not authenticate users or save form data. Do not enter real passwords.
 
 ### Optional: AI-personalized advice
 
@@ -19,7 +19,50 @@ npm install
 ANTHROPIC_API_KEY=... npm start   # http://localhost:8000
 ```
 
-`server/personalize.mjs` serves the site and adds `POST /api/personalize`. The API key stays on the server, the prompt is fixed server-side, and user answers are passed as data. Claude only rewords the approved steps into plain language; risk scoring and the steps themselves stay deterministic in `app.js`. The pop-up labels the result "AI draft" and asks the user to check it with their team. If the endpoint is unavailable or declines, the local advice stays in place.
+`server/personalize.mjs` is an optional legacy prototype server. Its AI-personalized advice is separate from the new API; the new backend does not include an LLM or RAG service.
+
+## Run the full-stack application
+
+Requirements: Docker Compose, Python 3.11+, and Node.js 20+.
+
+1. Start PostgreSQL with pgvector from the repository root:
+
+   ```sh
+   docker compose up -d db
+   ```
+
+2. In a terminal, install and start the FastAPI backend:
+
+   ```powershell
+   cd backend
+   py -3.11 -m venv .venv
+   .\.venv\Scripts\Activate.ps1
+   python -m pip install -r requirements.txt
+   python -m app.seed
+   uvicorn app.main:app --reload
+   ```
+
+   The default database URL is `postgresql+psycopg://agriguard:agriguard@localhost:5432/agriguard`. Set `DATABASE_URL` to override it. The API is at `http://localhost:8000`; interactive API documentation is at `http://localhost:8000/docs`. Tables and the `vector` extension are initialized on startup. Re-running the seed script adds only missing sample records.
+
+3. In a second terminal, start the Next.js frontend:
+
+   ```powershell
+   cd frontend
+   npm install
+   npm run dev
+   ```
+
+   Open `http://localhost:3000`. Set `NEXT_PUBLIC_API_URL` if the backend is hosted somewhere other than `http://localhost:8000`. Configure backend `CORS_ORIGINS` as a comma-separated list (default: `http://localhost:3000,http://127.0.0.1:3000`) in the backend environment or `.env`.
+
+The dashboard offers Inventory, Risk findings, Topology map, and Operations views. API endpoints include `GET /api/organizations`, `GET/POST /api/assets`, `GET/POST /api/connections`, `GET /api/findings`, and `GET /api/operations/{summary,batches,issues}`. Findings are recomputed from declared asset and connection facts when an asset or connection is created and whenever findings are requested. Plain-language priority labels are returned; framework mappings remain in the database and are not part of the finding response. Operational impact is grouped by ISO currency code; monetary totals are returned as decimal strings and estimate direct loss minus recovered value plus extra costs.
+
+The sample Compose credentials and unauthenticated API are for local development only. Do not expose this service or enter real business data before implementing authentication, tenant authorization, production secrets, database migrations, and operational safeguards.
+
+Run the backend schema, rule-engine, seed, and API tests from `backend/` after installing requirements:
+
+```powershell
+python -m pytest
+```
 
 ## Accessibility
 
