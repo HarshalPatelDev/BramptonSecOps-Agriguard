@@ -11,17 +11,19 @@ import {
   type Node,
   type NodeProps,
 } from "@xyflow/react";
-import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { FormEvent, KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   type Asset,
   type AssetCreate,
   type Connection,
+  type ConnectionCreate,
   type Finding,
   type OperationalBatch,
   type OperationalIssue,
   type OperationsSummary,
   type Organization,
   createAsset,
+  createConnection,
   getAssets,
   getConnections,
   getFindings,
@@ -82,11 +84,63 @@ function BrandMark({ asset }: { asset: Asset }) {
 }
 
 function Dialog({ title, children, onClose }: { title: string; children: React.ReactNode; onClose: () => void }) {
+  const dialogRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const dialog = dialogRef.current;
+    const initialFocus = dialog?.querySelector<HTMLElement>(
+      "button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])",
+    );
+    (initialFocus ?? dialog)?.focus();
+    return () => previousFocus?.focus();
+  }, []);
+
+  function handleKeyDown(event: KeyboardEvent<HTMLElement>) {
+    const dialog = dialogRef.current;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      onCloseRef.current();
+      return;
+    }
+    if (event.key !== "Tab" || !dialog) return;
+
+    const focusable = Array.from(dialog.querySelectorAll<HTMLElement>(
+      "button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])",
+    ));
+    if (focusable.length === 0) {
+      event.preventDefault();
+      dialog.focus();
+      return;
+    }
+
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    const focusIsOutside = !dialog.contains(document.activeElement);
+    if (event.shiftKey && (document.activeElement === first || focusIsOutside)) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && (document.activeElement === last || focusIsOutside)) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
+
   return (
     <div className="dialog-backdrop" onMouseDown={(event) => {
       if (event.target === event.currentTarget) onClose();
     }}>
-      <section className="dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title">
+      <section
+        className="dialog"
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="dialog-title"
+        tabIndex={-1}
+        onKeyDown={handleKeyDown}
+      >
         <div className="dialog-heading">
           <h2 id="dialog-title">{title}</h2>
           <button className="icon-button" type="button" onClick={onClose} aria-label="Close dialog">×</button>
@@ -119,6 +173,7 @@ export default function Home() {
   const [zoneFilter, setZoneFilter] = useState("All zones");
   const [riskZone, setRiskZone] = useState("All zones");
   const [showAddForm, setShowAddForm] = useState(false);
+  const [showConnectionForm, setShowConnectionForm] = useState(false);
   const [selectedFinding, setSelectedFinding] = useState<Finding | null>(null);
   const [selectedAsset, setSelectedAsset] = useState<Asset | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -247,6 +302,43 @@ export default function Home() {
     }
   }
 
+  async function submitConnection(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setFormError("");
+    const form = new FormData(event.currentTarget);
+    const sourceAssetId = String(form.get("source_asset_id") ?? "");
+    const targetAssetId = String(form.get("target_asset_id") ?? "");
+    if (sourceAssetId === targetAssetId) {
+      setFormError("Choose two different resources for this connection.");
+      return;
+    }
+    const optionalBoolean = (name: string): boolean | null => {
+      const value = String(form.get(name) ?? "");
+      return value === "" ? null : value === "true";
+    };
+    const payload: ConnectionCreate = {
+      source_asset_id: sourceAssetId,
+      target_asset_id: targetAssetId,
+      relationship_type: String(form.get("relationship_type") ?? "").trim(),
+      remote_access: form.get("remote_access") === "on",
+      always_on: form.get("always_on") === "on",
+      approved: optionalBoolean("approved"),
+      mfa_enabled: optionalBoolean("mfa_enabled"),
+      encrypted: optionalBoolean("encrypted"),
+      notes: String(form.get("notes") ?? "").trim(),
+    };
+    setSubmitting(true);
+    try {
+      await createConnection(payload);
+      setShowConnectionForm(false);
+      await loadData(organizationId);
+    } catch (cause) {
+      setFormError(cause instanceof Error ? cause.message : "Could not add this connection.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
   const titleCopy: Record<Section, { eyebrow: string; title: string; description: string }> = {
     Inventory: { eyebrow: "Business technology", title: "Resource inventory", description: "Know what keeps work moving, who owns it, and what an interruption could mean." },
     "Risk findings": { eyebrow: "Deterministic assessment", title: "Prioritized risk findings", description: "Practical actions ranked from the business facts and declared setup." },
@@ -314,6 +406,17 @@ export default function Home() {
             )}
             {activeSection === "Risk findings" && (
               <button className="button button-light" type="button" onClick={() => void loadData(organizationId)}>Refresh assessment</button>
+            )}
+            {activeSection === "Topology map" && (
+              <button
+                className="button button-dark"
+                type="button"
+                disabled={assets.length < 2}
+                title={assets.length < 2 ? "Add at least two resources first." : undefined}
+                onClick={() => { setFormError(""); setShowConnectionForm(true); }}
+              >
+                <span aria-hidden="true">+</span> Add connection
+              </button>
             )}
           </div>
 
@@ -491,6 +594,27 @@ export default function Home() {
             <div className="checkbox-field"><label><input name="internet_exposed" type="checkbox" /> Reachable from the internet</label><label><input name="remote_vendor_access" type="checkbox" /> Vendor remote access</label></div>
           </div>
           <div className="form-actions"><button className="button button-light" type="button" onClick={() => setShowAddForm(false)}>Cancel</button><button className="button button-dark" type="submit" disabled={submitting}>{submitting ? "Saving…" : "Save resource"}</button></div>
+        </form>
+      </Dialog>}
+
+      {showConnectionForm && <Dialog title="Add a declared connection" onClose={() => setShowConnectionForm(false)}>
+        <form className="resource-form" onSubmit={submitConnection}>
+          <p className="form-intro">Describe how two resources depend on or connect to each other. Findings update when you save.</p>
+          {formError && <p className="form-error" role="alert">{formError}</p>}
+          <div className="form-grid">
+            <label>Source resource<select required name="source_asset_id" defaultValue=""><option value="" disabled>Select a resource</option>{assets.map((asset) => <option value={asset.id} key={asset.id}>{asset.name}</option>)}</select></label>
+            <label>Target resource<select required name="target_asset_id" defaultValue=""><option value="" disabled>Select a resource</option>{assets.map((asset) => <option value={asset.id} key={asset.id}>{asset.name}</option>)}</select></label>
+            <label>Relationship type<input required name="relationship_type" maxLength={80} defaultValue="depends_on" placeholder="e.g. application_data" /></label>
+            <div className="checkbox-field">
+              <label><input name="remote_access" type="checkbox" /> Allows remote access</label>
+              <label><input name="always_on" type="checkbox" /> Connection is always on</label>
+            </div>
+            <label>Approved<select name="approved" defaultValue=""><option value="">Not recorded</option><option value="true">Yes</option><option value="false">No</option></select></label>
+            <label>Multi-factor authentication<select name="mfa_enabled" defaultValue=""><option value="">Not recorded</option><option value="true">Yes</option><option value="false">No</option></select></label>
+            <label>Encrypted<select name="encrypted" defaultValue=""><option value="">Not recorded</option><option value="true">Yes</option><option value="false">No</option></select></label>
+            <label className="full-field">Notes<textarea name="notes" maxLength={3000} rows={2} placeholder="Optional context about this connection" /></label>
+          </div>
+          <div className="form-actions"><button className="button button-light" type="button" onClick={() => setShowConnectionForm(false)}>Cancel</button><button className="button button-dark" type="submit" disabled={submitting}>{submitting ? "Saving…" : "Save connection"}</button></div>
         </form>
       </Dialog>}
 

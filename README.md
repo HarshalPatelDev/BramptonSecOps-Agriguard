@@ -28,14 +28,9 @@ Run a local static web server from the repository directory (for example, `pytho
 
 ### Optional: AI-personalized advice
 
-The required **What do you use it for, and why?** answer drives an **Advice for your business** section in each finding's help pop-up. Without a server it is built locally from keywords in that answer (alerts, remote vendor access, production lines, deliveries, records, staff sign-in) and the named owner. To have Claude rewrite the approved fix steps for the specific business, run the included Node server instead of the static server:
+The required **What do you use it for, and why?** answer drives an **Advice for your business** section in each finding's help pop-up. Without a server it is built locally from keywords in that answer (alerts, remote vendor access, production lines, deliveries, records, staff sign-in) and the named owner.
 
-```
-npm install
-ANTHROPIC_API_KEY=... npm start   # http://localhost:8000
-```
-
-`server/personalize.mjs` is an optional legacy prototype server. Its AI-personalized advice is separate from the new API; the new backend does not include an LLM or RAG service.
+`server/personalize.mjs` is a legacy prototype and is not part of the supported run path. The current frontend has its own package and scripts in `frontend/`; there is no repository-root `npm start` command. The new backend does not include an LLM or RAG service.
 
 ## Run the full-stack application
 
