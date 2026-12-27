@@ -178,12 +178,15 @@ export default function Home() {
   const [selectedAsset, setSelectedAsset] = useState<Asset | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState("");
+  const loadRequestId = useRef(0);
 
   const loadData = useCallback(async (requestedOrganizationId?: string) => {
+    const requestId = ++loadRequestId.current;
     setLoading(true);
     setError("");
     try {
       const availableOrganizations = await getOrganizations();
+      if (requestId !== loadRequestId.current) return;
       const activeId = requestedOrganizationId || availableOrganizations[0]?.id || "";
       setOrganizations(availableOrganizations);
       setOrganizationId(activeId);
@@ -195,6 +198,7 @@ export default function Home() {
         getOperationalBatches(activeId || undefined),
         getOperationalIssues(activeId || undefined),
       ]);
+      if (requestId !== loadRequestId.current) return;
       setAssets(assetRows);
       setConnections(connectionRows);
       setFindings(findingRows);
@@ -202,9 +206,11 @@ export default function Home() {
       setBatches(batchRows);
       setIssues(issueRows);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not load the dashboard.");
+      if (requestId === loadRequestId.current) {
+        setError(cause instanceof Error ? cause.message : "Could not load the dashboard.");
+      }
     } finally {
-      setLoading(false);
+      if (requestId === loadRequestId.current) setLoading(false);
     }
   }, []);
 
