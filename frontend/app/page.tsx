@@ -269,7 +269,9 @@ export default function Home() {
     setFormError("");
     const form = new FormData(event.currentTarget);
     const name = String(form.get("name") ?? "").trim();
-    const slug = String(form.get("slug") ?? "").trim() || name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+    const slug = String(form.get("slug") ?? "").trim()
+      || name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")
+      || `resource-${crypto.randomUUID()}`;
     const logoUrl = String(form.get("logo_url") ?? "").trim();
     const payload: AssetCreate = {
       organization_id: organizationId,

@@ -7,6 +7,7 @@ from uuid import uuid4
 from unittest.mock import patch
 
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy.exc import IntegrityError
 
 from app.database import get_db
 from app.main import app
@@ -89,6 +90,9 @@ class FakeSession:
             ),
         ]
         self.added = []
+        self.organization_lock_count = 0
+        self.writes_after_organization_lock = []
+        self.rollback_count = 0
 
     def get(self, model, _identifier):
         if model is Organization:
@@ -116,9 +120,17 @@ class FakeSession:
         return ScalarRows(rows.get(model, []))
 
     def scalar(self, _statement):
+        model = _statement.column_descriptions[0]["entity"]
+        if model is Organization:
+            if _statement._for_update_arg is None:
+                raise AssertionError("Organization writes must be locked before recalculation")
+            self.organization_lock_count += 1
+            return self.organization
         return None
 
     def add(self, row):
+        if isinstance(row, (Asset, Connection)):
+            self.writes_after_organization_lock.append(self.organization_lock_count > 0)
         self.added.append(row)
 
     def flush(self):
@@ -131,7 +143,7 @@ class FakeSession:
         pass
 
     def rollback(self):
-        pass
+        self.rollback_count += 1
 
     def refresh(self, row):
         row.id = getattr(row, "id", None) or uuid4()
@@ -188,7 +200,39 @@ class ApiTests(unittest.TestCase):
             })
         self.assertEqual(response.status_code, 201, response.text)
         self.assertEqual(response.json()["zone"], "Vendors & Integrations")
+        self.assertEqual(self.db.writes_after_organization_lock, [True])
         evaluate.assert_called_once()
+
+    def test_asset_slug_conflict_is_reported_as_conflict(self):
+        error = IntegrityError(
+            "insert",
+            {},
+            SimpleNamespace(diag=SimpleNamespace(constraint_name="uq_asset_org_slug")),
+        )
+        with patch.object(self.db, "flush", side_effect=error):
+            response = self.request("POST", "/api/assets", json={
+                "organization_id": str(self.db.organization.id),
+                "slug": "duplicate",
+                "name": "Duplicate resource",
+                "zone": "Cloud & SaaS",
+            })
+        self.assertEqual(response.status_code, 409)
+
+    def test_finding_conflict_is_not_reported_as_asset_slug_conflict(self):
+        error = IntegrityError(
+            "insert",
+            {},
+            SimpleNamespace(diag=SimpleNamespace(constraint_name="uq_finding_org_rule_subject")),
+        )
+        with patch("app.main._recalculate_findings", side_effect=error):
+            with self.assertRaises(IntegrityError):
+                self.request("POST", "/api/assets", json={
+                    "organization_id": str(self.db.organization.id),
+                    "slug": "new-resource",
+                    "name": "New resource",
+                    "zone": "Cloud & SaaS",
+                })
+        self.assertEqual(self.db.rollback_count, 1)
 
     def test_list_connections(self):
         response = self.request("GET", "/api/connections")
@@ -205,6 +249,7 @@ class ApiTests(unittest.TestCase):
             })
         self.assertEqual(response.status_code, 201, response.text)
         self.assertEqual(response.json()["relationship_type"], "vendor_support")
+        self.assertEqual(self.db.writes_after_organization_lock, [True])
         evaluate.assert_called_once()
 
     def test_findings_response_omits_internal_framework_mappings(self):

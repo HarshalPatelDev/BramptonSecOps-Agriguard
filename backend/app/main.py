@@ -63,6 +63,21 @@ def _organization(db: Session, organization_id: UUID) -> Organization:
     return organization
 
 
+def _lock_organization(db: Session, organization_id: UUID) -> Organization:
+    organization = db.scalar(
+        select(Organization)
+        .where(Organization.id == organization_id)
+        .with_for_update()
+    )
+    if organization is None:
+        raise HTTPException(status_code=404, detail="Organization not found")
+    return organization
+
+
+def _constraint_name(error: IntegrityError) -> str | None:
+    return getattr(getattr(error.orig, "diag", None), "constraint_name", None)
+
+
 @app.get("/health")
 @app.get("/api/health", include_in_schema=False)
 def health():
@@ -133,7 +148,7 @@ def _recalculate_findings(db: Session, organization: Organization) -> list[RiskF
 
 @app.post("/api/assets", response_model=AssetRead, status_code=status.HTTP_201_CREATED)
 def create_asset(payload: AssetCreate, db: Session = Depends(get_db)):
-    organization = _organization(db, payload.organization_id)
+    organization = _lock_organization(db, payload.organization_id)
     asset_data = payload.model_dump(mode="python")
     if asset_data["logo_url"] is not None:
         asset_data["logo_url"] = str(asset_data["logo_url"])
@@ -146,7 +161,9 @@ def create_asset(payload: AssetCreate, db: Session = Depends(get_db)):
         db.refresh(asset)
     except IntegrityError as error:
         db.rollback()
-        raise HTTPException(status_code=409, detail="An asset with this slug already exists for the organization") from error
+        if _constraint_name(error) == "uq_asset_org_slug":
+            raise HTTPException(status_code=409, detail="An asset with this slug already exists for the organization") from error
+        raise
     return asset
 
 
@@ -166,6 +183,7 @@ def create_connection(payload: ConnectionCreate, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Source or target asset not found")
     if source.organization_id != target.organization_id:
         raise HTTPException(status_code=422, detail="Connections must stay within one organization")
+    _lock_organization(db, source.organization_id)
     connection = Connection(**payload.model_dump(mode="python"))
     db.add(connection)
     try:
@@ -176,7 +194,9 @@ def create_connection(payload: ConnectionCreate, db: Session = Depends(get_db)):
         db.refresh(connection)
     except IntegrityError as error:
         db.rollback()
-        raise HTTPException(status_code=409, detail="This connection already exists or is invalid") from error
+        if _constraint_name(error) in {"uq_connection_edge", "ck_connection_not_self"}:
+            raise HTTPException(status_code=409, detail="This connection already exists or is invalid") from error
+        raise
     return connection
 
 
@@ -189,7 +209,8 @@ def list_findings(organization_id: UUID | None = None, db: Session = Depends(get
     )
     results = []
     for organization in organizations:
-        results.extend(_recalculate_findings(db, organization))
+        locked_organization = _lock_organization(db, organization.id)
+        results.extend(_recalculate_findings(db, locked_organization))
     db.commit()
     return sorted(results, key=lambda item: (-item.score, item.title))
 
